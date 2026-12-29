@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Reproduce the GigaChat 3.5 Ascend A3 accuracy run (2026-12-03).
+# Reproduce the GigaChat 3.5 Ascend A3 BF16 accuracy run (refreshed 2026-12-29).
 #
-# Hardware: single Ascend A3 node, 16 dies (8 cards x 2, 64 GB/die), CANN 9.2.0 image
-#           (lmsysorg/sglang:main-cann9.2.0-a3).
-# Model:    ai-sage/GigaChat3.5-432B-A28B-base (BF16, ~808 GB)
-# Result:   GSM8K 5-shot / 200 questions (completion API, temperature 0) = 0.965,
-#           88.2 token/s, weight load 456 s, 243,840 KV tokens.
+# Hardware: single Ascend A3 node, 16 dies (8 cards x 2, 64 GB/die, Ascend910_9392).
+# Model:    ai-sage/GigaChat3.5-432B-A28B-bf16 (ModelScope BF16, 65 files / ~808 GiB;
+#           note: HuggingFace ai-sage/GigaChat3.5-432B-A28B-base is the FP8 release).
+# Results (2026-12-29, sgl-kernel-npu 2026.11.0.post4, sglang 0.5.21):
+#   - load_weight=200.15 s, scheduler_e2e=213.62 s, 243,200 KV tokens
+#   - HBM loaded: min 64,467 MB / avg 64,626.2 MB / max 64,815 MB (per 65,536 MB die)
+#   - GSM8K 5-shot / 200q (completion API, T=0) = 0.965 (193/200), 105.196 tok/s, 259.032 s
+#   - bs=16 (128 tok, T=0): 16/16 ok, 35.79 tok/s, P50 57.208 s, P99 57.210 s
+#   - Long context: 32k (8.897 s), 64k (12.95 s), 128k (125,009 tok, 24.569 s) PASS
 #
 # Usage: bash repro_gigachat35_a3.sh [model_path] [port]
 set -euo pipefail
 
-MODEL_PATH="${1:-/root/.cache/modelscope/hub/models/ai-sage/GigaChat3.5-432B-A28B-base}"
-PORT="${2:-30000}"
+MODEL_PATH="${1:-/data/models/ai-sage/GigaChat3.5-432B-A28B-bf16}"
+PORT="${2:-8000}"
 BASE_URL="http://127.0.0.1:${PORT}"
 LOG=/tmp/gigachat35_server.log
 
@@ -38,7 +42,7 @@ python -m sglang.launch_server \
 SERVER_PID=$!
 trap 'kill "${SERVER_PID}" 2>/dev/null || true' EXIT
 
-# Weight load takes ~456 s on 16 dies; wait up to 60 min for /v1/models.
+# Weight load takes ~200-456 s on 16 dies depending on storage; wait up to 60 min.
 for _ in $(seq 1 360); do
   if curl -sf "${BASE_URL}/v1/models" > /dev/null; then
     break
